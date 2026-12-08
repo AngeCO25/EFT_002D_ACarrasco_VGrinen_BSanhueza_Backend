@@ -1,0 +1,15 @@
+target/
+.git/
+.gitignore
+.idea/
+.vscode/
+*.iml
+*.log
+.env
+.env.*
+gateway/
+deploy/
+frontend-integracion/
+*.md
+Dockerfile
+docker-compose.yml
