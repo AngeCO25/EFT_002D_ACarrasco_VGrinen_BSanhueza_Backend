@@ -75,6 +75,16 @@ Frontend React ──────▶ │ Gateway (portal)      │ ────�
 | JUnit 5 y MockMvc | Gestionadas por Spring Boot | Pruebas unitarias y de integración |
 | H2 | Gestionada por Spring Boot | Base de datos en memoria solo para las pruebas |
 
+### Contenedores (Docker)
+
+| Tecnología | Versión | Uso |
+|---|---|---|
+| Docker / Docker Compose | Compose v2 | Empaquetar y levantar MySQL, API y gateway con un solo comando |
+| `maven:3.9-eclipse-temurin-17` | 17 | Imagen de compilación de la API (etapa *build*) |
+| `eclipse-temurin:17-jre-alpine` | 17 | Imagen final de la API (solo JRE, usuario sin privilegios) |
+| `maven:3.9-eclipse-temurin-21` / `eclipse-temurin:21-jre-alpine` | 21 | Compilación y ejecución del gateway |
+| `mysql` | 8.0 | Base de datos del entorno Docker (datos en el volumen `db_data`) |
+
 ### Gateway (`gateway/`)
 
 | Tecnología | Versión | Uso |
@@ -102,6 +112,8 @@ EVA3_002D_ACarrasco_VGrinen_BSanhueza/
 │   ├── src/main/resources/
 │   │   └── application.properties   Puerto, URL del backend y orígenes CORS
 │   ├── src/test/                    Prueba de arranque del contexto
+│   ├── Dockerfile                   Imagen del gateway (multi-etapa, Java 21)
+│   ├── .dockerignore
 │   ├── mvnw / mvnw.cmd              Maven Wrapper
 │   └── pom.xml
 ├── src/
@@ -121,7 +133,10 @@ EVA3_002D_ACarrasco_VGrinen_BSanhueza/
 │   │       ├── application.properties
 │   │       └── regiones.json        Regiones y comunas de Chile
 │   └── test/                        Pruebas automatizadas
-├── .env.example                     Ejemplo de variables de entorno
+├── Dockerfile                       Imagen de la API (multi-etapa, Java 17)
+├── docker-compose.yml               MySQL + API + gateway
+├── .dockerignore
+├── .env.example                     Ejemplo de variables de entorno (incluye las de Docker)
 ├── INTEGRACION_FRONTEND.md          Guía para conectar el frontend
 └── pom.xml
 ```
@@ -154,12 +169,17 @@ a partir de las entidades del paquete `model`.
 
 ## Instalación
 
-Requiere JDK 17 o superior (JDK 21 para el gateway), Maven 3.9+ y MySQL 8 instalado en el equipo.
+Hay dos formas de ejecutar el proyecto:
+
+- **Con Docker (recomendada):** solo requiere Docker y Docker Compose v2. No hace falta instalar Java, Maven ni MySQL. Ver la sección [Ejecución con Docker](#ejecución-con-docker).
+- **Manual:** requiere JDK 17 o superior (JDK 21 para el gateway), Maven 3.9+ y MySQL 8 instalado en el equipo (pasos a continuación).
 
 ```
 git clone https://github.com/AngeCO25/EVA3_002D_ACarrasco_VGrinen_BSanhueza.git
 cd EVA3_002D_ACarrasco_VGrinen_BSanhueza
 ```
+
+### Instalación manual (sin Docker)
 
 Crear la base de datos y el usuario en MySQL:
 
@@ -187,6 +207,17 @@ export JWT_SECRET='una-clave-larga-y-aleatoria-de-al-menos-32-caracteres'
 | `PORT` | No | Puerto **interno** de la API. Por defecto 8081 |
 | `SERVER_ADDRESS` | No | Dirección donde escucha la API. Por defecto `127.0.0.1` (solo accesible desde la misma máquina, es decir, desde el gateway) |
 | `DDL_AUTO` | No | Modo de Hibernate para las tablas. Por defecto `update` |
+
+Variables adicionales que solo usa Docker Compose (ver `.env.example`):
+
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `MYSQL_ROOT_PASSWORD` | Sí | Clave del usuario `root` del contenedor MySQL |
+| `DB_NAME` | No | Nombre de la base de datos. Por defecto `comprasegura` |
+| `CORS_ALLOWED_ORIGINS` | No | Orígenes del frontend permitidos en el gateway. Por defecto `http://localhost:5173` |
+| `BACKEND_JAVA_OPTS` / `GATEWAY_JAVA_OPTS` | No | Memoria de cada JVM. Por defecto `-Xms256m -Xmx512m` y `-Xms128m -Xmx256m` |
+
+> Con Docker, `DB_URL`, `PORT` y `SERVER_ADDRESS` los define `docker-compose.yml` (la base de datos es el servicio `db`), por lo que se ignoran los valores de esas tres variables que haya en `.env`. `DB_PASS` y `JWT_SECRET` son obligatorias.
 
 ## Ejecución
 
@@ -238,9 +269,63 @@ Configuración en `gateway/src/main/resources/application.properties`:
 - Solo viajan hacia la API las cabeceras `Accept`, `Content-Type` y `Authorization` (el token JWT), y solo vuelven el código y el cuerpo JSON. Rutas internas como Swagger no pasan por el gateway.
 - Las rutas con `..`, `;` o `//` se rechazan con `400`.
 
+## Ejecución con Docker
+
+El repositorio incluye un `Dockerfile` para la API, otro para el gateway (`gateway/Dockerfile`) y un `docker-compose.yml` que levanta los tres servicios:
+
+```
+                  puerto 8080                  red interna de Docker
+Navegador ──────▶ gateway ─────────▶ backend (8081) ─────────▶ db (MySQL 8)
+                  (público)          (solo 127.0.0.1 del host)   (sin puertos publicados)
+```
+
+| Servicio | Contenedor | Acceso |
+|---|---|---|
+| MySQL 8 | `db` | Solo red interna (datos en el volumen `db_data`) |
+| API (backend) | `backend` | `http://localhost:8081`, solo desde tu máquina (Swagger en `/swagger-ui/index.html`) |
+| Gateway | `gateway` | `http://localhost:8080`, la puerta pública para el frontend |
+
+### Puesta en marcha
+
+```
+cp .env.example .env        # completa DB_PASS, MYSQL_ROOT_PASSWORD, JWT_SECRET y ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+Comprobar que todo funciona: http://localhost:8080/api/health (gateway → API → MySQL).
+
+El orden de arranque es automático: la API espera a que MySQL esté sano (`healthcheck`) y el gateway espera a que la API responda en `/api/health`.
+
+### Comandos útiles
+
+| Comando | Descripción |
+|---|---|
+| `docker compose ps` | Estado y salud de los contenedores |
+| `docker compose logs -f backend` | Logs de la API (también `gateway` y `db`) |
+| `docker compose up -d --build backend` | Reconstruir y reiniciar solo la API tras cambiar el código |
+| `docker compose down` | Detener y eliminar los contenedores (la base de datos se conserva) |
+| `docker compose down -v` | Lo anterior y además **borra la base de datos** (volumen `db_data`) |
+
+### Detalles de las imágenes
+
+- **Multi-etapa:** la primera etapa compila con Maven; la imagen final solo contiene el JRE y el `.jar`, por lo que pesa mucho menos.
+- **Caché de dependencias:** el `pom.xml` se copia y resuelve antes que el código (`mvn dependency:go-offline`), así que al cambiar solo código fuente no se vuelven a descargar Spring, JPA, JWT, Swagger ni el driver de MySQL.
+- **Seguridad:** la aplicación corre con un usuario sin privilegios. El archivo `.env` no entra en la imagen (`.dockerignore`) y el puerto 3306 de MySQL no se publica.
+- **Dirección de escucha:** dentro del contenedor la API usa `SERVER_ADDRESS=0.0.0.0`; el puerto 8081 solo se publica hacia `127.0.0.1` del host. Si no necesitas Swagger desde tu máquina, elimina el bloque `ports` del servicio `backend` en `docker-compose.yml`.
+- **Tests:** la construcción de las imágenes omite los tests (`-DskipTests`). Se ejecutan con `mvn test`.
+
+### Solo la API (con una base de datos externa)
+
+```
+docker build -t comprasegura-api .
+docker run -p 8081:8081 --env-file .env -e SERVER_ADDRESS=0.0.0.0 comprasegura-api
+```
+
+En este caso `DB_URL` debe apuntar a la base de datos externa (por ejemplo, el endpoint de RDS).
+
 ## Documentación de la API (Swagger)
 
-Con la API en ejecución, los endpoints se pueden ver y probar desde Swagger UI (solo de forma interna, en el puerto de la API; el gateway no lo expone):
+Con la API en ejecución (manual o con Docker), los endpoints se pueden ver y probar desde Swagger UI (solo de forma interna, en el puerto de la API; el gateway no lo expone):
 
 | Recurso | URL |
 |---|---|
@@ -392,6 +477,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now comprasegura
 ```
 
+> **Alternativa con Docker:** en la EC2 también se puede instalar Docker y usar `docker compose up -d --build` (ver [Ejecución con Docker](#ejecución-con-docker)). Con RDS, se elimina el servicio `db` del compose y `DB_URL` apunta al endpoint de RDS.
+
 Las variables de entorno del backend (incluida `JWT_SECRET`) se definen en `/etc/comprasegura.env`. El gateway se instala igual, con
 `deploy/comprasegura-gateway.service` y sus variables (`BACKEND_URL`, `CORS_ALLOWED_ORIGINS`) en
 `/etc/comprasegura-gateway.env`. El frontend se construye con `VITE_API_URL` apuntando al gateway y su
@@ -402,31 +489,8 @@ origen se agrega a `CORS_ALLOWED_ORIGINS`.
 | Documento | Contenido |
 |---|---|
 | `INTEGRACION_FRONTEND.md` | Cómo conectar el frontend React con el gateway y qué función reemplaza a cuál |
-| `.env.example` | Variables de entorno necesarias |
+| `.env.example` | Variables de entorno necesarias (manual y Docker) |
+| `Dockerfile`, `gateway/Dockerfile`, `docker-compose.yml` | Imágenes y orquestación de MySQL, API y gateway |
 | `deploy/` | Servicios systemd del backend y del gateway para EC2 |
 | `frontend-integracion/api.js` | Cliente HTTP del frontend (maneja la sesión y los errores) |
 | `gateway/` | Código y configuración del gateway / portal |
-
----
-
-## Docker
-
-Requisitos: Docker y Docker Compose v2. No hace falta tener Java, Maven ni MySQL instalados.
-
-```bash
-cp .env.example .env        # completa DB_PASS, MYSQL_ROOT_PASSWORD, JWT_SECRET y ADMIN_PASSWORD
-docker compose up -d --build
-```
-
-| Servicio | Contenedor | Acceso |
-|---|---|---|
-| MySQL 8 | `db` | Solo red interna (datos en el volumen `db_data`) |
-| API (backend) | `backend` | `http://localhost:8081` (solo desde tu máquina; Swagger en `/swagger-ui/index.html`) |
-| Gateway | `gateway` | `http://localhost:8080` (puerta pública para el frontend) |
-
-- Comprobar: `http://localhost:8080/api/health`
-- Logs: `docker compose logs -f backend`
-- Detener: `docker compose down` (agrega `-v` para borrar también la base de datos)
-- Solo el backend, contra una BD externa: `docker build -t comprasegura-api .` y
-  `docker run -p 8081:8081 --env-file .env -e SERVER_ADDRESS=0.0.0.0 comprasegura-api`
-- El build omite los tests (`-DskipTests`); ejecútalos con `mvn test`.
