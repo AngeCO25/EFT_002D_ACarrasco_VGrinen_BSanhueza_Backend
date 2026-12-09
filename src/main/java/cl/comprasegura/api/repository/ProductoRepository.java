@@ -25,4 +25,9 @@ public interface ProductoRepository extends JpaRepository<Producto, String> {
     @Modifying
     @Query("update Producto p set p.stock = p.stock - :cantidad where p.codigo = :codigo and p.stock >= :cantidad")
     int descontarStock(@Param("codigo") String codigo, @Param("cantidad") int cantidad);
+
+    /** Reversa de descontarStock: se usa cuando se aprueba una devolucion. */
+    @Modifying
+    @Query("update Producto p set p.stock = p.stock + :cantidad where p.codigo = :codigo")
+    int sumarStock(@Param("codigo") String codigo, @Param("cantidad") int cantidad);
 }

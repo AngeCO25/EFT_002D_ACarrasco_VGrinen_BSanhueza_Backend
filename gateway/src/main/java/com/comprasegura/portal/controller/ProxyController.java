@@ -27,6 +27,23 @@ import java.net.URI;
 @RestController
 public class ProxyController {
 
+    // Sinonimos: el frontend nunca llama a la ruta real del backend, solo a este nombre publico.
+    // El gateway traduce aqui antes de reenviar. Las rutas que no estan en el mapa siguen igual.
+    private static final java.util.Map<String, String> ALIAS = java.util.Map.of(
+            "/api/panel/usuarios", "/api/admin/usuarios",
+            "/api/informes/ventas", "/api/reportes/ventas",
+            "/api/soporte/devoluciones", "/api/devoluciones"
+    );
+
+    private String rutaReal(String rutaPublica) {
+        for (var alias : ALIAS.entrySet()) {
+            if (rutaPublica.equals(alias.getKey()) || rutaPublica.startsWith(alias.getKey() + "/")) {
+                return alias.getValue() + rutaPublica.substring(alias.getKey().length());
+            }
+        }
+        return rutaPublica;
+    }
+
     private final RestClient cliente;
 
     @Value("${microservicio.url}")
@@ -40,7 +57,7 @@ public class ProxyController {
     public ResponseEntity<String> reenviar(HttpServletRequest peticion,
                                            @RequestBody(required = false) String cuerpo) {
 
-        String ruta = peticion.getRequestURI();
+        String ruta = rutaReal(peticion.getRequestURI());
         if (ruta.contains("..") || ruta.contains(";") || ruta.contains("//")) {
             return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
                     .body("{\"status\":400,\"mensaje\":\"Ruta invalida.\"}");
